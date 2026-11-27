@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperOperator - ハイパー演算電卓</title>
+<style>
+:root{--bg:#0f1117;--card:#181b24;--ink:#eceef4;--sub:#9aa0b0;--line:#2a2f3c;--accent:#8ab4ff;--warn:#ffb46b}
+@media (prefers-color-scheme: light){:root{--bg:#f5f6fa;--card:#fff;--ink:#1a1c22;--sub:#5f6575;--line:#dfe2ea;--accent:#2c5fd4;--warn:#a85a00}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.6}
+main{max-width:760px;margin:0 auto;padding:32px 18px 60px}
+h1{font-size:26px;margin:0 0 4px}
+.lead{color:var(--sub);margin:0 0 24px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.ops{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.ops button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:6px 14px;font-size:14px;cursor:pointer}
+.ops button.on{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:22px}
+input{width:120px;font-size:20px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.sym{font-family:ui-monospace,Consolas,monospace;color:var(--accent);min-width:3ch;text-align:center}
+.def{color:var(--sub);font-size:13px;margin-top:12px}
+.out-head{font-size:13px;color:var(--sub);margin-bottom:6px}
+.num{font-family:ui-monospace,Consolas,monospace;font-size:18px;word-break:break-all;white-space:pre-wrap}
+.warn{color:var(--warn)}
+.more{margin-top:10px;background:none;border:none;color:var(--accent);cursor:pointer;padding:0;font-size:14px}
+.examples{display:flex;flex-wrap:wrap;gap:6px}
+.examples button{border:1px dashed var(--line);background:transparent;color:var(--sub);border-radius:8px;padding:4px 10px;cursor:pointer;font-family:ui-monospace,Consolas,monospace}
+footer{color:var(--sub);font-size:12px;margin-top:28px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>HyperOperator</h1>
+  <p class="lead">足し算 → 掛け算 → 累乗 → テトレーション → ペンテーション。「同じ演算の繰り返し」を一段ずつ積み上げる超演算（ハイパー演算）を、任意精度の整数で計算します。</p>
+
+  <div class="card">
+    <div class="ops" id="ops"></div>
+    <div class="row">
+      <input id="a" type="number" min="0" step="1" value="3" aria-label="a">
+      <span class="sym" id="sym">↑↑</span>
+      <input id="b" type="number" min="0" step="1" value="3" aria-label="b">
+    </div>
+    <div class="def" id="def"></div>
+  </div>
+
+  <div class="card">
+    <div class="out-head" id="outHead"></div>
+    <div class="num" id="out"></div>
+    <button class="more" id="more" hidden>すべての桁を表示</button>
+  </div>
+
+  <div class="card">
+    <div class="out-head">例</div>
+    <div class="examples" id="examples"></div>
+  </div>
+
+  <footer>元になった Python 版: <a href="HyperOperator.py">HyperOperator.py</a>（累乗・テトレーション・ペンテーションを再帰的に定義）</footer>
+</main>
+<script>
+const OPS = [
+  {n:1, name:'加算',          sym:'+',   def:'a + b'},
+  {n:2, name:'乗算',          sym:'×',   def:'a × b = a + a + … + a（b 個）'},
+  {n:3, name:'累乗',          sym:'↑',   def:'a↑b = a × a × … × a（b 個）'},
+  {n:4, name:'テトレーション', sym:'↑↑',  def:'a↑↑b = a↑(a↑(…↑a))（a が b 段の指数タワー）'},
+  {n:5, name:'ペンテーション', sym:'↑↑↑', def:'a↑↑↑b = a↑↑(a↑↑(…↑↑a))（b 個）'},
+];
+const EXAMPLES = [[3,2,10],[3,2,100],[4,2,4],[4,3,3],[4,2,5],[5,2,3],[5,3,2],[4,10,3]];
+const DIGIT_LIMIT = 100000;   // これより大きい結果は計算しない
+const SHOW = 60;              // 長い数は先頭と末尾をこの桁数だけ表示
+const LOG10_2 = Math.log10(2);
+
+class TooBig extends Error { constructor(approxDigits){ super('too big'); this.approxDigits = approxDigits; } }
+
+function log10Big(x){ // BigInt の常用対数（近似）
+  if (x <= 0n) return -Infinity;
+  const s = x.toString(16);
+  const head = parseInt(s.slice(0, 13), 16);
+  return Math.log10(head) + (s.length - Math.min(13, s.length)) * 4 * LOG10_2;
+}
+
+function pow(a, b){
+  if (a === 0n) return b === 0n ? 1n : 0n;
+  if (a === 1n) return 1n;
+  const digits = Number(b) * Math.log10(Number(a));
+  if (!isFinite(digits) || digits > DIGIT_LIMIT) throw new TooBig(digits);
+  return a ** b;
+}
+
+// H(n, a, b): n 段目のハイパー演算
+function H(n, a, b){
+  if (n === 1) return a + b;
+  if (n === 2) return a * b;
+  if (n === 3) return pow(a, b);
+  if (b === 0n) return 1n;
+  if (a === 1n) return 1n;
+  if (a === 0n) throw new RangeError('テトレーション以上では a ≥ 1 を入力してください');
+  let x = a;
+  for (let i = 1n; i < b; i++){
+    try { x = H(n - 1, a, x); }
+    catch (e) {
+      // 桁数の見積もりが意味を持つのは「最後の1段」で溢れたときだけ
+      if (e instanceof TooBig && i !== b - 1n) e.approxDigits = Infinity;
+      throw e;
+    }
+  }
+  return x;
+}
+
+let op = 4, full = '';
+const $ = id => document.getElementById(id);
+
+function renderOps(){
+  $('ops').innerHTML = OPS.map(o => `<button data-n="${o.n}" class="${o.n===op?'on':''}">${o.name}</button>`).join('');
+  const o = OPS[op-1];
+  $('sym').textContent = o.sym;
+  $('def').textContent = '定義: ' + o.def;
+}
+
+function fmtDigits(d){
+  if (!isFinite(d)) return null;
+  if (d < 1e6) return Math.ceil(d).toLocaleString('ja-JP');
+  const e = Math.floor(Math.log10(d));
+  return `約 ${(d / 10**e).toFixed(2)} × 10^${e}`;
+}
+
+function calc(){
+  const o = OPS[op-1];
+  const aStr = $('a').value.trim(), bStr = $('b').value.trim();
+  $('more').hidden = true; $('out').classList.remove('warn');
+  if (!/^\d+$/.test(aStr) || !/^\d+$/.test(bStr)){
+    $('outHead').textContent = ''; $('out').textContent = '0 以上の整数を入力してください'; $('out').classList.add('warn'); return;
+  }
+  const a = BigInt(aStr), b = BigInt(bStr);
+  const label = `${a} ${o.sym} ${b}`;
+  try {
+    const r = H(op, a, b);
+    full = r.toString();
+    $('outHead').textContent = `${label} =（${full.length.toLocaleString('ja-JP')} 桁）`;
+    if (full.length > SHOW * 2){
+      $('out').textContent = `${full.slice(0, SHOW)}\n… ${(full.length - SHOW*2).toLocaleString('ja-JP')} 桁省略 …\n${full.slice(-SHOW)}`;
+      $('more').hidden = false;
+    } else $('out').textContent = full;
+  } catch (e){
+    $('outHead').textContent = label;
+    $('out').classList.add('warn');
+    if (e instanceof TooBig){
+      const d = fmtDigits(e.approxDigits);
+      $('out').textContent = d
+        ? `大きすぎて計算できません。結果はおよそ ${d} 桁です。`
+        : 'あまりに巨大で、桁数すら普通の数では書き表せません。';
+    } else if (e instanceof RangeError) $('out').textContent = e.message;
+    else throw e;
+  }
+}
+
+$('ops').addEventListener('click', e => {
+  const n = +e.target.dataset.n; if (!n) return;
+  op = n; renderOps(); calc();
+});
+$('a').addEventListener('input', calc);
+$('b').addEventListener('input', calc);
+$('more').addEventListener('click', () => { $('out').textContent = full; $('more').hidden = true; });
+$('examples').innerHTML = EXAMPLES.map(([n,a,b]) => `<button data-n="${n}" data-a="${a}" data-b="${b}">${a} ${OPS[n-1].sym} ${b}</button>`).join('');
+$('examples').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  op = +t.dataset.n; $('a').value = t.dataset.a; $('b').value = t.dataset.b; renderOps(); calc();
+});
+renderOps(); calc();
+</script>
+</body>
+</html>
