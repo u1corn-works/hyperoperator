@@ -1,6 +1,6 @@
 # HyperOperator - ハイパー演算電卓
 
-**▶ 今すぐ開く: https://u1corn-works.github.io/hyperoperator/**
+**▶ 今すぐ開く: https://u1corn-works.com/hyperoperator/**
 
 足し算 → 掛け算 → 累乗 → テトレーション（a↑↑b）→ ペンテーション（a↑↑↑b）と、
 「ひとつ前の演算の繰り返し」で定義される超演算を計算するブラウザ電卓。
